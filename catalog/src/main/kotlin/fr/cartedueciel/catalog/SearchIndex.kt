@@ -21,6 +21,9 @@ data class SearchResult(val label: String, val detail: String, val target: Searc
  */
 class SearchIndex(private val catalog: SkyCatalog, private val language: String = "fr") {
 
+    /** Locale des nombres, cohérente avec celle de l'interface (virgule décimale en français). */
+    private val numberLocale = java.util.Locale.forLanguageTag(if (language == "en") "en" else "fr")
+
     private class Entry(val key: String, val result: SearchResult, val priority: Double)
 
     private val entries: List<Entry> = buildEntries()
@@ -61,7 +64,7 @@ class SearchIndex(private val catalog: SkyCatalog, private val language: String 
             val detail = buildString {
                 append(if (language == "fr") "Étoile" else "Star")
                 if (con != null) append(" · ").append(if (language == "fr") con.nameFr else con.nameEn)
-                append(" · mag %.1f".format(java.util.Locale.ROOT, star.magnitude))
+                append(" · mag ").append(String.format(numberLocale, "%.1f", star.magnitude))
             }
             val r = SearchResult(star.displayName, detail, SearchTarget.StarTarget(i))
             val prio = star.magnitude

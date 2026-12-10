@@ -21,9 +21,10 @@ object Formatters {
 
     fun magnitude(value: Double): String = String.format(Locale.getDefault(), "%.1f", value)
 
-    fun coordinate(lat: Double, lon: Double): String {
+    /** Coordonnées lisibles ; les points cardinaux viennent des ressources (O français, W anglais). */
+    fun coordinate(context: Context, lat: Double, lon: Double): String {
         val ns = if (lat >= 0) "N" else "S"
-        val ew = if (lon >= 0) "E" else "O"
+        val ew = context.getString(if (lon >= 0) R.string.cardinal_e else R.string.cardinal_w)
         return String.format(Locale.getDefault(), "%.2f° %s, %.2f° %s", kotlin.math.abs(lat), ns, kotlin.math.abs(lon), ew)
     }
 

@@ -35,10 +35,14 @@ fun CarteDuCielApp(viewModel: SkyViewModel, setImmersive: (Boolean) -> Unit) {
             viewModel.showMessage(null)
         }
 
-        BackHandler(enabled = sheet != null || screen == Screen.SETTINGS || screen == Screen.ABOUT) {
+        // L'écran d'accueil est atteignable depuis les paramètres : Retour doit y revenir, sauf au
+        // tout premier lancement (l'utilisateur n'a alors pas encore de session à retrouver).
+        val onboardingFromSettings = screen == Screen.ONBOARDING && settings.onboardingDone
+        BackHandler(enabled = sheet != null || screen == Screen.SETTINGS || screen == Screen.ABOUT || onboardingFromSettings) {
             when {
                 sheet != null -> viewModel.dismissSheet()
                 screen == Screen.ABOUT -> viewModel.navigate(Screen.SETTINGS)
+                onboardingFromSettings -> viewModel.navigate(Screen.SETTINGS)
                 else -> viewModel.navigate(Screen.SKY)
             }
         }
