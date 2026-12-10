@@ -49,6 +49,7 @@
     <string name="camera_night_disabled">Le fond caméra est désactivé en mode nuit.</string>
     <string name="camera_permission_denied">Sans l\'autorisation de la caméra, le ciel s\'affiche sur fond noir.</string>
     <string name="below_horizon">sous l\'horizon</string>
+    <string name="catalog_error">Catalogue d\'étoiles illisible : réinstallez l\'application.</string>
 
     <!-- Points cardinaux -->
     <string name="cardinal_n">N</string>

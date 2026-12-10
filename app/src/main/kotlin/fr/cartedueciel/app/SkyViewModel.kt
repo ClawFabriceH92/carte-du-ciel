@@ -17,6 +17,7 @@ import fr.cartedueciel.app.data.LocationRepository
 import fr.cartedueciel.app.data.LocationState
 import fr.cartedueciel.app.data.SettingsRepository
 import fr.cartedueciel.app.data.SkySettings
+import fr.cartedueciel.app.data.resolvedLanguageTag
 import fr.cartedueciel.app.engine.ObjectDetails
 import fr.cartedueciel.app.engine.SceneLabels
 import fr.cartedueciel.app.engine.HudState
@@ -90,19 +91,27 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     private var sensorJob: Job? = null
     private var settingsLoaded = false
     private var running = false
+    /** Langue avec laquelle les libellés et l'index de recherche ont été construits. */
+    private var builtLanguageTag: String? = null
 
     init {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                getApplication<Application>().assets.open("catalog/sky_catalog.bin").use { SkyCatalogFormat.read(it) }
+                runCatching {
+                    getApplication<Application>().assets.open("catalog/sky_catalog.bin").use { SkyCatalogFormat.read(it) }
+                }.getOrNull()
+            }
+            if (loaded == null) {
+                // Catalogue illisible (asset absent ou corrompu) : message explicite plutôt qu'un crash.
+                _message.value = getApplication<Application>().getString(R.string.catalog_error)
+                return@launch
             }
             catalog = loaded
             val e = SkyEngine(loaded, onScene = { s -> glView?.setScene(s) }, onView = { v -> glView?.setView(v) })
             e.onTargetCentered = { vibrate() }
             engine = e
-            searchIndex = SearchIndex(loaded, currentLanguageTag())
+            refreshLanguageDependentData()
             viewModelScope.launch { e.hud.collect { _hud.value = it } }
-            e.setLabels(sceneLabels())
             e.setPosition(location.value.position)
             settingsRepo.settings.collectLatest { s ->
                 val first = !settingsLoaded
@@ -114,6 +123,7 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
                     _screen.value = if (s.onboardingDone) Screen.SKY else Screen.ONBOARDING
                     applyLanguage(s.language, persist = false)
                 }
+                if (first || previous.language != s.language) refreshLanguageDependentData()
                 if (first || previous.locationMode != s.locationMode || previous.manualLatitude != s.manualLatitude ||
                     previous.manualLongitude != s.manualLongitude
                 ) {
@@ -215,25 +225,38 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
             LanguageChoice.EN -> LocaleListCompat.forLanguageTags("en")
         }
         if (AppCompatDelegate.getApplicationLocales() != tags) AppCompatDelegate.setApplicationLocales(tags)
-        refreshLanguageDependentData()
+        // Le rafraîchissement des libellés et de l'index est déclenché par le collecteur de réglages,
+        // une fois la nouvelle valeur disponible (setApplicationLocales n'est pas synchrone partout).
     }
 
-    /** À appeler quand la configuration (langue) change. */
+    /** À appeler quand la configuration peut avoir changé (rotation, changement de langue système). */
     fun refreshLanguageDependentData() {
-        engine?.setLabels(sceneLabels())
-        catalog?.let { searchIndex = SearchIndex(it, currentLanguageTag()) }
+        val tag = languageTag()
+        if (tag == builtLanguageTag) return
+        val c = catalog ?: return
+        builtLanguageTag = tag
+        searchIndex = SearchIndex(c, tag)
+        engine?.setLabels(sceneLabels(tag))
     }
 
-    private fun currentLanguageTag(): String = if (Locale.getDefault().language == "fr") "fr" else "en"
+    /**
+     * Langue réellement servie par les ressources : « fr » ou « en ». Une seule règle
+     * ([resolvedLanguageTag]), partagée par l'interface, l'index de recherche et les noms du ciel.
+     */
+    fun languageTag(): String {
+        val locales = AppCompatDelegate.getApplicationLocales()
+        val locale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
+        return _settings.value.resolvedLanguageTag(locale?.language ?: "fr")
+    }
 
-    private fun sceneLabels(): SceneLabels {
+    private fun sceneLabels(tag: String = languageTag()): SceneLabels {
         val ctx: Context = getApplication()
         return SceneLabels(
             cardinalNorth = ctx.getString(R.string.cardinal_n),
             cardinalEast = ctx.getString(R.string.cardinal_e),
             cardinalSouth = ctx.getString(R.string.cardinal_s),
             cardinalWest = ctx.getString(R.string.cardinal_w),
-            french = currentLanguageTag() == "fr",
+            french = tag == "fr",
         )
     }
 
