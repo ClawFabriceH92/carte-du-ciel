@@ -175,19 +175,28 @@ class SkyEngine(
         val stars = catalog.stars
 
         // Étoiles : taille et couleur selon magnitude et indice de couleur.
+        // Le sol masque tout ce qui est sous l'horizon : seules les étoiles levées (z > 0) sont
+        // envoyées au rendu, compactées en tête de tableaux dédiés (le renderer ne teste pas z).
         val count = visibleStarCount
-        val rgb = FloatArray(count * 3)
-        val size = FloatArray(count)
+        var lifted = 0
+        for (i in 0 until count) if (starEnu[i * 3 + 2] > 0f) lifted++
+        val xyz = FloatArray(lifted * 3)
+        val rgb = FloatArray(lifted * 3)
+        val size = FloatArray(lifted)
+        var n = 0
         for (i in 0 until count) {
+            if (starEnu[i * 3 + 2] <= 0f) continue
             val mag = stars.magnitude(i)
             val c = StarColor.rgb(stars.colorIndex(i))
             val brightness = (0.45 + (limit - mag) / 5.5).coerceIn(0.45, 1.0).toFloat()
-            rgb[i * 3] = c[0] * brightness; rgb[i * 3 + 1] = c[1] * brightness; rgb[i * 3 + 2] = c[2] * brightness
+            xyz[n * 3] = starEnu[i * 3]; xyz[n * 3 + 1] = starEnu[i * 3 + 1]; xyz[n * 3 + 2] = starEnu[i * 3 + 2]
+            rgb[n * 3] = c[0] * brightness; rgb[n * 3 + 1] = c[1] * brightness; rgb[n * 3 + 2] = c[2] * brightness
             val base = 1.4 + (limit - mag) * 0.8
             val bonus = if (mag < 1.0) (1.0 - mag) * 0.8 else 0.0
-            size[i] = (base + bonus).coerceIn(1.4, 12.0).toFloat()
+            size[n] = (base + bonus).coerceIn(1.4, 12.0).toFloat()
+            n++
         }
-        val starBuffer = if (count > 0) StarBuffer(starEnu, rgb, size, count) else null
+        val starBuffer = if (n > 0) StarBuffer(xyz, rgb, size, n) else null
 
         val lines = ArrayList<LineBatch>()
         if (s.showLines) lines += constellationLines()
@@ -203,6 +212,8 @@ class SkyEngine(
         if (s.showPlanets) {
             bodies.forEachIndexed { i, b ->
                 val e = bodyEnu[i]
+                // Sous l'horizon, le corps est masqué par le sol : ni sprite, ni libellé.
+                if (e.z <= 0.0) return@forEachIndexed
                 val (kind, sizeDp, color) = bodyAppearance(b)
                 sprites += SpriteItem(e.x.toFloat(), e.y.toFloat(), e.z.toFloat(), kind, sizeDp, color, b.phaseFraction.toFloat())
                 if (s.showNames) {
@@ -224,6 +235,7 @@ class SkyEngine(
             // Noms des constellations (position de libellé de d3-celestial).
             for (c in catalog.constellations) {
                 val e = frame.toEnu(c.labelDirection, applyRefraction = true)
+                if (e.z <= 0.0) continue
                 val name = if (labels.french) c.nameFr else c.nameEn
                 sceneLabels += SkyLabel(e.x.toFloat(), e.y.toFloat(), e.z.toFloat(), name, LabelStyle.CONSTELLATION, 5f + c.rank)
             }
@@ -234,6 +246,7 @@ class SkyEngine(
                 if (id <= 0) continue
                 val mag = stars.magnitude(i)
                 if (mag > nameLimit) break
+                if (starEnu[i * 3 + 2] <= 0f) continue
                 sceneLabels += SkyLabel(starEnu[i * 3], starEnu[i * 3 + 1], starEnu[i * 3 + 2], catalog.strings[id], LabelStyle.STAR, mag.toFloat())
             }
         }
@@ -282,13 +295,39 @@ class SkyEngine(
         }
     }
 
+    // ---- Lignes (toutes tronquées à l'horizon : rien n'est dessiné sous le sol) ----------------
+
+    /** Ajoute un segment entre deux directions ENU, tronqué au plan z = 0. */
+    private fun appendClipped(out: MutableList<Float>, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float) {
+        if (az <= 0f && bz <= 0f) return
+        if (az >= 0f && bz >= 0f) {
+            out += ax; out += ay; out += az
+            out += bx; out += by; out += bz
+            return
+        }
+        val t = az / (az - bz)
+        val ix = ax + (bx - ax) * t
+        val iy = ay + (by - ay) * t
+        if (az >= 0f) {
+            out += ax; out += ay; out += az
+            out += ix; out += iy; out += 0f
+        } else {
+            out += ix; out += iy; out += 0f
+            out += bx; out += by; out += bz
+        }
+    }
+
+    /** Ajoute le segment entre deux étoiles du catalogue, tronqué à l'horizon. */
+    private fun appendStarSegment(out: MutableList<Float>, ia: Int, ib: Int) {
+        val a = ia * 3; val b = ib * 3
+        appendClipped(out, starEnu[a], starEnu[a + 1], starEnu[a + 2], starEnu[b], starEnu[b + 1], starEnu[b + 2])
+    }
+
     private fun constellationLines(): LineBatch {
         val segs = ArrayList<Float>(catalog.polylines.sumOf { it.starIndices.size } * 6)
         for (p in catalog.polylines) {
             for (k in 0 until p.starIndices.size - 1) {
-                val a = p.starIndices[k] * 3; val b = p.starIndices[k + 1] * 3
-                segs += starEnu[a]; segs += starEnu[a + 1]; segs += starEnu[a + 2]
-                segs += starEnu[b]; segs += starEnu[b + 1]; segs += starEnu[b + 2]
+                appendStarSegment(segs, p.starIndices[k], p.starIndices[k + 1])
             }
         }
         return LineBatch(segs.toFloatArray(), segs.size / 3, floatArrayOf(0.55f, 0.65f, 0.95f, 0.55f), 1.5f)
@@ -296,32 +335,44 @@ class SkyEngine(
 
     private fun horizonLines(): LineBatch {
         val v = ArrayList<Float>()
-        fun add(az: Double, alt: Double) { val e = Enu.fromHorizontal(az, alt); v += e.x.toFloat(); v += e.y.toFloat(); v += e.z.toFloat() }
         val n = 120
-        for (i in 0 until n) { add(360.0 * i / n, 0.0); add(360.0 * (i + 1) / n, 0.0) }
+        for (i in 0 until n) {
+            val a = Enu.fromHorizontal(360.0 * i / n, 0.0)
+            val b = Enu.fromHorizontal(360.0 * (i + 1) / n, 0.0)
+            appendClipped(v, a.x.toFloat(), a.y.toFloat(), a.z.toFloat(), b.x.toFloat(), b.y.toFloat(), b.z.toFloat())
+        }
         for (az in 0 until 360 step 10) {
             val h = if (az % 90 == 0) 3.0 else if (az % 30 == 0) 1.6 else 0.8
-            add(az.toDouble(), 0.0); add(az.toDouble(), h)
+            val a = Enu.fromHorizontal(az.toDouble(), 0.0)
+            val b = Enu.fromHorizontal(az.toDouble(), h)
+            appendClipped(v, a.x.toFloat(), a.y.toFloat(), a.z.toFloat(), b.x.toFloat(), b.y.toFloat(), b.z.toFloat())
         }
         return LineBatch(v.toFloatArray(), v.size / 3, floatArrayOf(0.95f, 0.75f, 0.45f, 0.8f), 1.5f)
     }
 
     private fun azimuthalGrid(): LineBatch {
         val v = ArrayList<Float>()
-        fun add(az: Double, alt: Double) { val e = Enu.fromHorizontal(az, alt); v += e.x.toFloat(); v += e.y.toFloat(); v += e.z.toFloat() }
-        for (alt in listOf(-60, -30, 30, 60)) for (i in 0 until 72) { add(5.0 * i, alt.toDouble()); add(5.0 * (i + 1), alt.toDouble()) }
-        for (az in 0 until 360 step 30) for (a in -85 until 85 step 5) { add(az.toDouble(), a.toDouble()); add(az.toDouble(), a + 5.0) }
+        fun segment(az0: Double, alt0: Double, az1: Double, alt1: Double) {
+            val a = Enu.fromHorizontal(az0, alt0)
+            val b = Enu.fromHorizontal(az1, alt1)
+            appendClipped(v, a.x.toFloat(), a.y.toFloat(), a.z.toFloat(), b.x.toFloat(), b.y.toFloat(), b.z.toFloat())
+        }
+        for (alt in listOf(-60, -30, 30, 60)) for (i in 0 until 72) { segment(5.0 * i, alt.toDouble(), 5.0 * (i + 1), alt.toDouble()) }
+        for (az in 0 until 360 step 30) for (a in -85 until 85 step 5) { segment(az.toDouble(), a.toDouble(), az.toDouble(), a + 5.0) }
         return LineBatch(v.toFloatArray(), v.size / 3, floatArrayOf(0.5f, 0.8f, 0.6f, 0.3f), 1f)
     }
 
     private fun equatorialGrid(): LineBatch {
         val v = ArrayList<Float>()
-        fun add(raDeg: Double, decDeg: Double) {
-            val e = frame.toEnu(fr.cartedueciel.astro.math.Equatorial.fromRaDec(Math.toRadians(raDeg), Math.toRadians(decDeg)), applyRefraction = false)
-            v += e.x.toFloat(); v += e.y.toFloat(); v += e.z.toFloat()
+        fun dir(raDeg: Double, decDeg: Double): Vec3 =
+            frame.toEnu(fr.cartedueciel.astro.math.Equatorial.fromRaDec(Math.toRadians(raDeg), Math.toRadians(decDeg)), applyRefraction = false)
+        fun segment(ra0: Double, dec0: Double, ra1: Double, dec1: Double) {
+            val a = dir(ra0, dec0)
+            val b = dir(ra1, dec1)
+            appendClipped(v, a.x.toFloat(), a.y.toFloat(), a.z.toFloat(), b.x.toFloat(), b.y.toFloat(), b.z.toFloat())
         }
-        for (dec in -75..75 step 15) for (i in 0 until 72) { add(5.0 * i, dec.toDouble()); add(5.0 * (i + 1), dec.toDouble()) }
-        for (ra in 0 until 360 step 30) for (d in -85 until 85 step 5) { add(ra.toDouble(), d.toDouble()); add(ra.toDouble(), d + 5.0) }
+        for (dec in -75..75 step 15) for (i in 0 until 72) { segment(5.0 * i, dec.toDouble(), 5.0 * (i + 1), dec.toDouble()) }
+        for (ra in 0 until 360 step 30) for (d in -85 until 85 step 5) { segment(ra.toDouble(), d.toDouble(), ra.toDouble(), d + 5.0) }
         return LineBatch(v.toFloatArray(), v.size / 3, floatArrayOf(0.8f, 0.6f, 0.9f, 0.3f), 1f)
     }
 
@@ -444,6 +495,7 @@ class SkyEngine(
         var bestDot = cosLimit
         if (settings.showPlanets) {
             for (i in bodies.indices) {
+                if (bodyEnu[i].z <= 0.0) continue
                 val d = bodyEnu[i] dot look
                 if (d > bestDot) { bestDot = d; best = SkyTarget.Body(bodies[i].body) }
             }
@@ -452,6 +504,7 @@ class SkyEngine(
         var bestStarDot = bestDot.toFloat()
         var bestStar = -1
         for (i in 0 until visibleStarCount) {
+            if (starEnu[i * 3 + 2] <= 0f) continue
             val d = starEnu[i * 3] * lx + starEnu[i * 3 + 1] * ly + starEnu[i * 3 + 2] * lz
             if (d > bestStarDot) { bestStarDot = d; bestStar = i }
         }
