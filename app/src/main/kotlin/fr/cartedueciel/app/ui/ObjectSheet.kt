@@ -65,7 +65,7 @@ fun ObjectSheet(viewModel: SkyViewModel, details: ObjectDetails) {
                 details.distanceAu != null -> InfoRow(stringResource(R.string.object_distance), Formatters.bodyDistance(context, details.distanceAu, details.type == ObjectType.MOON))
             }
             if (details.moonPhase != null && details.phaseFraction != null) {
-                val phaseName = if (java.util.Locale.getDefault().language == "fr") details.moonPhase.fr else details.moonPhase.en
+                val phaseName = if (viewModel.languageTag() == "fr") details.moonPhase.fr else details.moonPhase.en
                 InfoRow(stringResource(R.string.object_phase), stringResource(R.string.object_phase_value, phaseName, (details.phaseFraction * 100).toInt()))
             }
             details.starCount?.let { InfoRow(stringResource(R.string.object_designation), stringResource(R.string.object_stars_count, it)) }

@@ -210,15 +210,16 @@ class SkyRenderer(context: Context) : GLSurfaceView.Renderer {
     /** Anneaux de mise en évidence : objet visé (petit, discret) et objet recherché (plus grand). */
     private fun drawRings(v: ViewState, night: Boolean) {
         val p = FloatArray(2)
+        // Un objet sous l'horizon est masqué par le sol : pas d'anneau à travers celui-ci.
         v.highlightEnu?.let { e ->
-            if (project(e[0], e[1], e[2], p)) {
+            if (e[2] > 0f && project(e[0], e[1], e[2], p)) {
                 tint[0] = 1f; tint[1] = 1f; tint[2] = 1f; tint[3] = 0.9f
                 val n = rotatedQuad(quadArray, 0, p[0], p[1], 14f * density, 0f)
                 spriteProgram.draw(width, height, sprites.ring, GlUtil.floatBuffer(quadArray, n * 4), n, tint, night)
             }
         }
         v.guideEnu?.let { e ->
-            if (project(e[0], e[1], e[2], p)) {
+            if (e[2] > 0f && project(e[0], e[1], e[2], p)) {
                 tint[0] = 1f; tint[1] = 0.85f; tint[2] = 0.3f; tint[3] = 1f
                 val n = rotatedQuad(quadArray, 0, p[0], p[1], 24f * density, 0f)
                 spriteProgram.draw(width, height, sprites.ring, GlUtil.floatBuffer(quadArray, n * 4), n, tint, night)

@@ -3,6 +3,7 @@ package fr.cartedueciel.catalog
 import fr.cartedueciel.astro.sky.SolarBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -64,6 +65,25 @@ class SkyCatalogFormatTest {
         assertEquals(2, back.polylines.size)
         assertEquals(listOf(1, 2, 0), back.polylines[1].starIndices.toList())
         assertEquals(1, back.polylines[1].constellationIndex)
+    }
+
+    @Test
+    fun `catalogue tronque ou corrompu rejete proprement`() {
+        // Compteur d'étoiles négatif : auparavant NegativeArraySizeException avant toute lecture.
+        val negative = ByteArrayOutputStream().also { out ->
+            val d = java.io.DataOutputStream(out)
+            d.writeBytes(SkyCatalogFormat.MAGIC); d.writeShort(SkyCatalogFormat.VERSION); d.writeShort(0)
+            d.writeInt(-1); d.writeInt(10); d.writeShort(0); d.writeInt(0); d.writeInt(0)
+            d.writeFloat(6.5f); d.write(ByteArray(8))
+        }.toByteArray()
+        assertThrows(IllegalArgumentException::class.java) {
+            SkyCatalogFormat.read(ByteArrayInputStream(negative))
+        }
+        // Fichier tronqué : IOException de lecture, jamais un plantage silencieux.
+        val truncated = ByteArrayOutputStream().also { SkyCatalogFormat.write(sample(), it) }.toByteArray().copyOf(40)
+        assertThrows(java.io.IOException::class.java) {
+            SkyCatalogFormat.read(ByteArrayInputStream(truncated))
+        }
     }
 
     @Test

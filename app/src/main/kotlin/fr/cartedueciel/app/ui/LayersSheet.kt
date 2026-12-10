@@ -20,6 +20,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -35,6 +38,9 @@ import fr.cartedueciel.app.data.SkySettings
 @Composable
 fun LayersSheet(viewModel: SkyViewModel) {
     val s by viewModel.settings.collectAsStateWithLifecycle()
+    // Curseurs : l'état local suit le doigt, la persistance DataStore n'a lieu qu'au relâchement.
+    var magnitude by remember(s.magnitudeLimit) { mutableFloatStateOf(s.magnitudeLimit) }
+    var labelDensity by remember(s.labelDensity) { mutableFloatStateOf(s.labelDensity) }
     ModalBottomSheet(onDismissRequest = viewModel::dismissSheet, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier
@@ -64,26 +70,28 @@ fun LayersSheet(viewModel: SkyViewModel) {
             }
 
             Text(
-                stringResource(R.string.layer_magnitude, Formatters.magnitude(s.magnitudeLimit.toDouble())),
+                stringResource(R.string.layer_magnitude, Formatters.magnitude(magnitude.toDouble())),
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 12.dp),
             )
             Slider(
-                value = s.magnitudeLimit,
-                onValueChange = { v -> viewModel.updateSettings { it.copy(magnitudeLimit = v) } },
+                value = magnitude,
+                onValueChange = { v -> magnitude = v },
+                onValueChangeFinished = { viewModel.updateSettings { it.copy(magnitudeLimit = magnitude) } },
                 valueRange = SkySettings.MIN_MAGNITUDE..SkySettings.MAX_MAGNITUDE,
                 steps = 10,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PresetChip(stringResource(R.string.preset_city), s.magnitudeLimit, SkySettings.PRESET_CITY, viewModel)
-                PresetChip(stringResource(R.string.preset_country), s.magnitudeLimit, SkySettings.PRESET_COUNTRY, viewModel)
-                PresetChip(stringResource(R.string.preset_dark), s.magnitudeLimit, SkySettings.PRESET_DARK, viewModel)
+                PresetChip(stringResource(R.string.preset_city), magnitude, SkySettings.PRESET_CITY, viewModel)
+                PresetChip(stringResource(R.string.preset_country), magnitude, SkySettings.PRESET_COUNTRY, viewModel)
+                PresetChip(stringResource(R.string.preset_dark), magnitude, SkySettings.PRESET_DARK, viewModel)
             }
 
             Text(stringResource(R.string.layer_label_density), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
             Slider(
-                value = s.labelDensity,
-                onValueChange = { v -> viewModel.updateSettings { it.copy(labelDensity = v) } },
+                value = labelDensity,
+                onValueChange = { v -> labelDensity = v },
+                onValueChangeFinished = { viewModel.updateSettings { it.copy(labelDensity = labelDensity) } },
                 valueRange = 0f..1f,
             )
         }

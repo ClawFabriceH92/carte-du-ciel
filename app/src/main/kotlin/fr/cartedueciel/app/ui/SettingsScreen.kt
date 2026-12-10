@@ -41,6 +41,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +67,7 @@ fun SettingsScreen(viewModel: SkyViewModel) {
     val s by viewModel.settings.collectAsStateWithLifecycle()
     val location by viewModel.location.collectAsStateWithLifecycle()
     val hud by viewModel.hud.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.refreshLocation()
     }
@@ -93,15 +95,16 @@ fun SettingsScreen(viewModel: SkyViewModel) {
             // ---- Lieu ----
             SectionTitle(stringResource(R.string.settings_location))
             RadioRow(stringResource(R.string.settings_location_auto), s.locationMode == LocationMode.AUTO) { viewModel.setAutoLocation() }
+            // Point d'entrée unique : le choix d'une ville bascule toujours en mode manuel
+            // (setManualLocation), annuler la boîte laisse le mode courant inchangé.
             RadioRow(stringResource(R.string.settings_location_manual), s.locationMode == LocationMode.MANUAL) { viewModel.showSheet(Sheet.Location) }
             val placeText = when (location.source) {
-                LocationSource.MANUAL -> location.name ?: Formatters.coordinate(location.position.latitudeDeg, location.position.longitudeDeg)
-                LocationSource.DEVICE -> Formatters.coordinate(location.position.latitudeDeg, location.position.longitudeDeg)
+                LocationSource.MANUAL -> location.name ?: Formatters.coordinate(context, location.position.latitudeDeg, location.position.longitudeDeg)
+                LocationSource.DEVICE -> Formatters.coordinate(context, location.position.latitudeDeg, location.position.longitudeDeg)
                 LocationSource.DEFAULT -> (location.name ?: "") + " · " + stringResource(R.string.warning_default_location)
             }
             Text(stringResource(R.string.settings_location_current, placeText), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { viewModel.showSheet(Sheet.Location) }) { Text(stringResource(R.string.settings_location_choose)) }
                 if (!viewModel.hasLocationPermission) {
                     OutlinedButton(onClick = { locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }) {
                         Text(stringResource(R.string.settings_location_permission))
@@ -114,12 +117,21 @@ fun SettingsScreen(viewModel: SkyViewModel) {
             SectionTitle(stringResource(R.string.settings_compass))
             Text(stringResource(R.string.settings_compass_offset, Formatters.signedDegrees(s.compassOffsetDeg.toDouble())), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.settings_compass_declination, Formatters.signedDegrees(hud.declinationDeg)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Même avertissement que sur la vue ciel : la déclinaison affichée est extrapolée.
+            if (!hud.wmmValid) WarningLine(stringResource(R.string.warning_wmm_expired))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { viewModel.showSheet(Sheet.Calibrate) }, enabled = viewModel.orientationAvailable) { Text(stringResource(R.string.settings_compass_calibrate)) }
                 TextButton(onClick = viewModel::resetCompassOffset, enabled = s.compassOffsetDeg != 0f) { Text(stringResource(R.string.settings_compass_reset)) }
             }
             Text(stringResource(R.string.settings_smoothing), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
-            Slider(value = s.smoothing, onValueChange = { v -> viewModel.updateSettings { it.copy(smoothing = v) } }, valueRange = 0f..1f)
+            // Curseur : l'état local suit le doigt, l'écriture DataStore n'a lieu qu'au relâchement.
+            var smoothing by remember(s.smoothing) { mutableFloatStateOf(s.smoothing) }
+            Slider(
+                value = smoothing,
+                onValueChange = { v -> smoothing = v },
+                onValueChangeFinished = { viewModel.updateSettings { it.copy(smoothing = smoothing) } },
+                valueRange = 0f..1f,
+            )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
             // ---- Unités ----
@@ -143,8 +155,14 @@ fun SettingsScreen(viewModel: SkyViewModel) {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
             // ---- Caméra ----
-            Text(stringResource(R.string.settings_camera_fov, Formatters.number(s.cameraFovScale.toDouble(), 2)), style = MaterialTheme.typography.bodyMedium)
-            Slider(value = s.cameraFovScale, onValueChange = { v -> viewModel.updateSettings { it.copy(cameraFovScale = v) } }, valueRange = 0.6f..1.5f)
+            var fovScale by remember(s.cameraFovScale) { mutableFloatStateOf(s.cameraFovScale) }
+            Text(stringResource(R.string.settings_camera_fov, Formatters.number(fovScale.toDouble(), 2)), style = MaterialTheme.typography.bodyMedium)
+            Slider(
+                value = fovScale,
+                onValueChange = { v -> fovScale = v },
+                onValueChangeFinished = { viewModel.updateSettings { it.copy(cameraFovScale = fovScale) } },
+                valueRange = 0.6f..1.5f,
+            )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
             ListItem(headlineContent = { Text(stringResource(R.string.settings_about)) }, modifier = Modifier.clickable { viewModel.navigate(Screen.ABOUT) })
@@ -170,6 +188,7 @@ private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
 /** Choix d'une ville ou saisie de coordonnées. */
 @Composable
 fun LocationDialog(viewModel: SkyViewModel) {
+    val context = LocalContext.current
     var lat by remember { mutableStateOf("") }
     var lon by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
@@ -191,7 +210,7 @@ fun LocationDialog(viewModel: SkyViewModel) {
                         if (la == null || lo == null || la !in -90.0..90.0 || lo !in -180.0..180.0) {
                             error = true
                         } else {
-                            viewModel.setManualLocation(Formatters.coordinate(la, lo), la, lo)
+                            viewModel.setManualLocation(Formatters.coordinate(context, la, lo), la, lo)
                             viewModel.dismissSheet()
                         }
                     },
@@ -202,7 +221,7 @@ fun LocationDialog(viewModel: SkyViewModel) {
                     items(Cities.all) { city ->
                         ListItem(
                             headlineContent = { Text(city.name) },
-                            supportingContent = { Text(Formatters.coordinate(city.latitude, city.longitude)) },
+                            supportingContent = { Text(Formatters.coordinate(context, city.latitude, city.longitude)) },
                             modifier = Modifier.clickable {
                                 viewModel.setManualLocation(city.name, city.latitude, city.longitude)
                                 viewModel.dismissSheet()
@@ -221,7 +240,9 @@ fun LocationDialog(viewModel: SkyViewModel) {
 @Composable
 fun CalibrationDialog(viewModel: SkyViewModel) {
     val context = LocalContext.current
-    val candidates = remember { viewModel.calibrationCandidates() }
+    // Recalculée à chaque recomposition : la liste doit suivre la rotation du ciel (et non rester
+    // figée sur l'état du premier affichage).
+    val candidates = viewModel.calibrationCandidates()
     AlertDialog(
         onDismissRequest = viewModel::dismissSheet,
         title = { Text(stringResource(R.string.calibrate_title)) },

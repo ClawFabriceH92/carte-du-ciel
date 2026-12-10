@@ -47,6 +47,7 @@
     <string name="camera_night_disabled">The camera background is disabled in night mode.</string>
     <string name="camera_permission_denied">Without camera permission, the sky is shown on a black background.</string>
     <string name="below_horizon">below the horizon</string>
+    <string name="catalog_error">The star catalogue cannot be read: reinstall the app.</string>
 
     <string name="cardinal_n">N</string>
     <string name="cardinal_e">E</string>

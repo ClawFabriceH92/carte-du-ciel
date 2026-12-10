@@ -41,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -93,7 +92,7 @@ fun SkyScreen(viewModel: SkyViewModel) {
     LaunchedEffect(Unit) {
         viewModel.onCameraPermission(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
-    val cameraActive = settings.cameraBackground && !settings.nightMode
+    val cameraActive = settings.cameraVisible
     LaunchedEffect(cameraActive, cameraGranted) {
         if (cameraActive && !cameraGranted) cameraLauncher.launch(Manifest.permission.CAMERA)
     }
@@ -126,7 +125,7 @@ fun SkyScreen(viewModel: SkyViewModel) {
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            StatusChip(hud, settings.manualMode, settings.nightMode, onClick = {
+            StatusChip(hud, settings.manualMode, settings.nightMode, viewModel.orientationAvailable, onClick = {
                 if (hud.compassQuality == CompassQuality.POOR) viewModel.showMessage(context.getString(R.string.compass_poor))
             })
             if (timeWarning) WarningLine(stringResource(R.string.warning_manual_time))
@@ -150,7 +149,7 @@ fun SkyScreen(viewModel: SkyViewModel) {
         FabColumn(
             viewModel = viewModel,
             nightMode = settings.nightMode,
-            cameraOn = settings.cameraBackground,
+            cameraOn = settings.cameraVisible,
             manualMode = settings.manualMode,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -204,9 +203,11 @@ private fun Reticle(modifier: Modifier) {
 }
 
 @Composable
-private fun StatusChip(hud: HudState, manualMode: Boolean, nightMode: Boolean, onClick: () -> Unit) {
+private fun StatusChip(hud: HudState, manualMode: Boolean, nightMode: Boolean, sensorAvailable: Boolean, onClick: () -> Unit) {
     val (text, color) = when {
-        hud.orientationSource == OrientationSource.NONE && !manualMode -> stringResource(R.string.compass_no_sensor) to CompassColors.unknown(nightMode)
+        // L'absence de capteur prime sur le mode manuel (imposé dans ce cas) : l'utilisateur doit
+        // savoir pourquoi la vue ne suit pas le téléphone.
+        !sensorAvailable -> stringResource(R.string.compass_no_sensor) to CompassColors.unknown(nightMode)
         manualMode -> stringResource(R.string.compass_manual) to CompassColors.unknown(nightMode)
         hud.compassQuality == CompassQuality.GOOD -> stringResource(R.string.compass_good) to CompassColors.good(nightMode)
         hud.compassQuality == CompassQuality.MEDIUM -> stringResource(R.string.compass_medium) to CompassColors.medium(nightMode)
@@ -226,7 +227,7 @@ private fun StatusChip(hud: HudState, manualMode: Boolean, nightMode: Boolean, o
 }
 
 @Composable
-private fun WarningLine(text: String, onClick: (() -> Unit)? = null) {
+internal fun WarningLine(text: String, onClick: (() -> Unit)? = null) {
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
         shape = RoundedCornerShape(10.dp),
@@ -339,6 +340,3 @@ private fun FabColumn(viewModel: SkyViewModel, nightMode: Boolean, cameraOn: Boo
         Spacer(Modifier.height(0.dp))
     }
 }
-
-@Suppress("unused")
-private val transparent = Color.Transparent

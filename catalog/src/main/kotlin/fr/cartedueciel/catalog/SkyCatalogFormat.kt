@@ -24,6 +24,11 @@ object SkyCatalogFormat {
     const val MAGIC = "CDCS"
     const val VERSION = 1
 
+    /** Bornes hautes de lecture : très au-dessus des valeurs réelles (≈ 9 000 étoiles, 88 constellations). */
+    const val MAX_STARS = 1_000_000
+    const val MAX_STRINGS = 1_000_000
+    const val MAX_POLYLINES = 1_000_000
+
     fun read(input: InputStream): SkyCatalog {
         val din = DataInputStream(input.buffered())
         val magic = ByteArray(4).also { din.readFully(it) }.toString(Charsets.US_ASCII)
@@ -39,12 +44,21 @@ object SkyCatalogFormat {
         val magLimit = din.readFloat()
         din.skipBytes(8)
 
+        // Bornes de robustesse : un asset corrompu doit être rejeté proprement, pas provoquer
+        // NegativeArraySizeException ou OutOfMemoryError avant même la première lecture.
+        require(starCount in 0..MAX_STARS) { "Nombre d'étoiles invalide : $starCount" }
+        require(stringCount in 0..MAX_STRINGS) { "Nombre de chaînes invalide : $stringCount" }
+        require(polylineCount in 0..MAX_POLYLINES) { "Nombre de tracés invalide : $polylineCount" }
+
         val strings = ArrayList<String>(stringCount)
         repeat(stringCount) {
             val len = din.readUnsignedShort()
             val bytes = ByteArray(len).also { b -> din.readFully(b) }
             strings += String(bytes, Charsets.UTF_8)
         }
+
+        fun stringAt(index: Int): String = strings.getOrNull(index)
+            ?: throw IOException("Index de chaîne hors bornes : $index (${strings.size} chaînes)")
 
         val ra = FloatArray(starCount); val dec = FloatArray(starCount)
         val mag = ShortArray(starCount); val ci = ShortArray(starCount)
@@ -63,11 +77,11 @@ object SkyCatalogFormat {
 
         val constellations = ArrayList<Constellation>(constellationCount)
         for (i in 0 until constellationCount) {
-            val abbr = strings[din.readUnsignedShort()]
-            val latin = strings[din.readUnsignedShort()]
-            val gen = strings[din.readUnsignedShort()]
-            val fr = strings[din.readUnsignedShort()]
-            val en = strings[din.readUnsignedShort()]
+            val abbr = stringAt(din.readUnsignedShort())
+            val latin = stringAt(din.readUnsignedShort())
+            val gen = stringAt(din.readUnsignedShort())
+            val fr = stringAt(din.readUnsignedShort())
+            val en = stringAt(din.readUnsignedShort())
             val lra = din.readFloat(); val ldec = din.readFloat()
             val rank = din.readUnsignedByte()
             val first = din.readInt(); val count = din.readUnsignedShort()
@@ -79,6 +93,7 @@ object SkyCatalogFormat {
             val c = din.readUnsignedShort()
             val n = din.readUnsignedShort()
             val idx = IntArray(n) { din.readInt() }
+            require(idx.all { it in 0 until starCount }) { "Sommet de tracé hors bornes" }
             polylines += Polyline(c, idx)
         }
 
