@@ -46,6 +46,12 @@ data class SkySettings(
     val cameraFovScale: Float = 1f,
     val onboardingDone: Boolean = false,
 ) {
+    /**
+     * Image caméra réellement affichée : le mode nuit l'interdit. Règle unique utilisée par l'UI,
+     * le champ de vision et la transparence du rendu (auparavant recopiée à quatre endroits).
+     */
+    val cameraVisible: Boolean get() = cameraBackground && !nightMode
+
     companion object {
         const val MIN_MAGNITUDE = 1.0f
         const val MAX_MAGNITUDE = 6.5f
@@ -54,6 +60,50 @@ data class SkySettings(
         const val PRESET_DARK = 6.5f
     }
 }
+
+/**
+ * Tag de langue réellement servi par les ressources : « en » si l'anglais est demandé ou si le
+ * système est en anglais, « fr » dans tous les autres cas (`values/` est le français par défaut,
+ * il n'existe que `values-en`). L'interface et les noms du ciel partagent ainsi une seule règle.
+ */
+fun SkySettings.resolvedLanguageTag(systemLanguage: String): String = when (language) {
+    LanguageChoice.FR -> "fr"
+    LanguageChoice.EN -> "en"
+    LanguageChoice.SYSTEM -> if (systemLanguage == "en") "en" else "fr"
+}
+
+/**
+ * Sous-ensemble des réglages qui influe sur la scène rendue (étoiles, lignes, libellés, corps,
+ * couleurs de fond). Les autres (lissage, langue, unités, caméra, lieu) ne doivent pas provoquer
+ * une reconstruction complète du ciel.
+ */
+data class SceneSettings(
+    val magnitudeLimit: Float,
+    val showStars: Boolean,
+    val showLines: Boolean,
+    val showNames: Boolean,
+    val showPlanets: Boolean,
+    val showHorizon: Boolean,
+    val showGround: Boolean,
+    val grid: GridMode,
+    val nightMode: Boolean,
+    val cameraBackground: Boolean,
+    val labelDensity: Float,
+)
+
+fun SkySettings.sceneSettings(): SceneSettings = SceneSettings(
+    magnitudeLimit = magnitudeLimit,
+    showStars = showStars,
+    showLines = showLines,
+    showNames = showNames,
+    showPlanets = showPlanets,
+    showHorizon = showHorizon,
+    showGround = showGround,
+    grid = grid,
+    nightMode = nightMode,
+    cameraBackground = cameraBackground,
+    labelDensity = labelDensity,
+)
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "carte_du_ciel_settings")
 
@@ -84,33 +134,12 @@ class SettingsRepository(private val context: Context) {
         val onboardingDone = booleanPreferencesKey("onboarding_done")
     }
 
-    val settings: Flow<SkySettings> = context.settingsDataStore.data.map { p ->
-        val d = SkySettings()
-        SkySettings(
-            magnitudeLimit = p[Keys.magnitude] ?: d.magnitudeLimit,
-            showStars = p[Keys.showStars] ?: d.showStars,
-            showLines = p[Keys.showLines] ?: d.showLines,
-            showNames = p[Keys.showNames] ?: d.showNames,
-            showPlanets = p[Keys.showPlanets] ?: d.showPlanets,
-            showHorizon = p[Keys.showHorizon] ?: d.showHorizon,
-            showGround = p[Keys.showGround] ?: d.showGround,
-            grid = p[Keys.grid]?.let { runCatching { GridMode.valueOf(it) }.getOrNull() } ?: d.grid,
-            nightMode = p[Keys.nightMode] ?: d.nightMode,
-            cameraBackground = p[Keys.camera] ?: d.cameraBackground,
-            manualMode = p[Keys.manualMode] ?: d.manualMode,
-            smoothing = p[Keys.smoothing] ?: d.smoothing,
-            compassOffsetDeg = p[Keys.compassOffset] ?: d.compassOffsetDeg,
-            labelDensity = p[Keys.labelDensity] ?: d.labelDensity,
-            locationMode = p[Keys.locationMode]?.let { runCatching { LocationMode.valueOf(it) }.getOrNull() } ?: d.locationMode,
-            manualLatitude = p[Keys.manualLat] ?: d.manualLatitude,
-            manualLongitude = p[Keys.manualLon] ?: d.manualLongitude,
-            manualPlaceName = p[Keys.manualName] ?: d.manualPlaceName,
-            distanceUnit = p[Keys.distanceUnit]?.let { runCatching { DistanceUnit.valueOf(it) }.getOrNull() } ?: d.distanceUnit,
-            language = p[Keys.language]?.let { runCatching { LanguageChoice.valueOf(it) }.getOrNull() } ?: d.language,
-            cameraFovScale = p[Keys.cameraFovScale] ?: d.cameraFovScale,
-            onboardingDone = p[Keys.onboardingDone] ?: d.onboardingDone,
-        )
-    }
+    /** Lecture unique des préférences : le Flow et `update` partagent la même implémentation. */
+    val settings: Flow<SkySettings> = context.settingsDataStore.data.map { settingsFrom(it) }
+
+    private inline fun <reified T : Enum<T>> Preferences.enumOr(key: Preferences.Key<String>, default: T): T =
+        this[key]?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
+
 
     suspend fun update(transform: (SkySettings) -> SkySettings) {
         context.settingsDataStore.edit { p ->
@@ -151,19 +180,19 @@ class SettingsRepository(private val context: Context) {
             showPlanets = p[Keys.showPlanets] ?: d.showPlanets,
             showHorizon = p[Keys.showHorizon] ?: d.showHorizon,
             showGround = p[Keys.showGround] ?: d.showGround,
-            grid = p[Keys.grid]?.let { runCatching { GridMode.valueOf(it) }.getOrNull() } ?: d.grid,
+            grid = p.enumOr(Keys.grid, d.grid),
             nightMode = p[Keys.nightMode] ?: d.nightMode,
             cameraBackground = p[Keys.camera] ?: d.cameraBackground,
             manualMode = p[Keys.manualMode] ?: d.manualMode,
             smoothing = p[Keys.smoothing] ?: d.smoothing,
             compassOffsetDeg = p[Keys.compassOffset] ?: d.compassOffsetDeg,
             labelDensity = p[Keys.labelDensity] ?: d.labelDensity,
-            locationMode = p[Keys.locationMode]?.let { runCatching { LocationMode.valueOf(it) }.getOrNull() } ?: d.locationMode,
+            locationMode = p.enumOr(Keys.locationMode, d.locationMode),
             manualLatitude = p[Keys.manualLat] ?: d.manualLatitude,
             manualLongitude = p[Keys.manualLon] ?: d.manualLongitude,
             manualPlaceName = p[Keys.manualName] ?: d.manualPlaceName,
-            distanceUnit = p[Keys.distanceUnit]?.let { runCatching { DistanceUnit.valueOf(it) }.getOrNull() } ?: d.distanceUnit,
-            language = p[Keys.language]?.let { runCatching { LanguageChoice.valueOf(it) }.getOrNull() } ?: d.language,
+            distanceUnit = p.enumOr(Keys.distanceUnit, d.distanceUnit),
+            language = p.enumOr(Keys.language, d.language),
             cameraFovScale = p[Keys.cameraFovScale] ?: d.cameraFovScale,
             onboardingDone = p[Keys.onboardingDone] ?: d.onboardingDone,
         )
