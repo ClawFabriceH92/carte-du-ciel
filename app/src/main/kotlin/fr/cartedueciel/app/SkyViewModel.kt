@@ -2,6 +2,7 @@ package fr.cartedueciel.app
 
 import android.app.Application
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -250,7 +251,13 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun sceneLabels(tag: String = languageTag()): SceneLabels {
-        val ctx: Context = getApplication()
+        val app = getApplication<Application>()
+        // Ressources résolues pour le tag calculé : `setApplicationLocales` n'applique pas la
+        // configuration de façon synchrone partout, et la rose des vents doit suivre la même
+        // langue que les noms d'objets (« O » en français, « W » en anglais).
+        val config = Configuration(app.resources.configuration)
+        config.setLocale(Locale.forLanguageTag(tag))
+        val ctx: Context = app.createConfigurationContext(config)
         return SceneLabels(
             cardinalNorth = ctx.getString(R.string.cardinal_n),
             cardinalEast = ctx.getString(R.string.cardinal_e),
