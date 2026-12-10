@@ -2,6 +2,7 @@ package fr.cartedueciel.app.engine
 
 import fr.cartedueciel.app.data.GridMode
 import fr.cartedueciel.app.data.SkySettings
+import fr.cartedueciel.app.data.sceneSettings
 import fr.cartedueciel.astro.math.DeviceOrientation
 import fr.cartedueciel.astro.math.Enu
 import fr.cartedueciel.astro.math.Mat3
@@ -51,8 +52,9 @@ import kotlin.math.tan
  * - [onOrientation] / [onManualGesture] à chaque échantillon : matrice de vue, objet au réticule,
  *   guidage.
  *
- * Toutes les méthodes sont synchronisées : elles sont appelées depuis des coroutines différentes
- * mais restent peu coûteuses.
+ * Toutes les méthodes qui touchent l'état mutable sont synchronisées (`@Synchronized`) : elles
+ * sont appelées depuis des coroutines différentes mais restent peu coûteuses. Les objets
+ * immuables (catalogue, [SceneLabels]) sont lus sans verrou, leur remplacement étant atomique.
  */
 class SkyEngine(
     private val catalog: SkyCatalog,
@@ -101,7 +103,13 @@ class SkyEngine(
     // ---- Configuration externe -----------------------------------------------------------------
 
     @Synchronized fun setPosition(p: GeoPosition) { if (p != position) { position = p; rebuild() } }
-    @Synchronized fun setSettings(s: SkySettings) { val changed = s != settings; settings = s; if (changed) rebuild() }
+    @Synchronized fun setSettings(s: SkySettings) {
+        val sceneChanged = s.sceneSettings() != settings.sceneSettings()
+        settings = s
+        // Seuls les réglages qui modifient la scène (magnitude, couches, grille, mode nuit…) imposent
+        // une reconstruction ; les autres (lissage, unités, caméra, mode manuel) ne touchent que la vue.
+        if (sceneChanged) rebuild() else updateView()
+    }
     @Synchronized fun setLabels(l: SceneLabels) { if (l != labels) { labels = l; rebuild() } }
     @Synchronized fun setDisplayRotation(r: Int) { displayRotation = r; updateView() }
     @Synchronized fun setViewport(widthPx: Int, heightPx: Int) {
@@ -270,7 +278,7 @@ class SkyEngine(
             groundRgba = ground,
             showGround = s.showGround,
             nightMode = s.nightMode,
-            transparentBackground = s.cameraBackground && !s.nightMode,
+            transparentBackground = s.cameraVisible,
             labelDensity = if (s.showNames) s.labelDensity else 0f,
             sunEnu = floatArrayOf(sun.x.toFloat(), sun.y.toFloat(), sun.z.toFloat()),
         )
@@ -396,7 +404,11 @@ class SkyEngine(
         if (!settings.manualMode) return
         val fovY = currentFovYDeg()
         val fovX = Math.toDegrees(2.0 * atan(tan(Math.toRadians(fovY) / 2.0) * aspect))
-        manualAzDeg -= panXPx / viewportWidthPx.coerceAtLeast(1) * fovX * cos(Math.toRadians(manualAltDeg)).coerceAtLeast(0.2)
+        // En vue manuelle la rotation se fait autour du zénith : un déplacement écran Δ correspond
+        // à une rotation d'azimut Δ / cos(hauteur). Diviser (et non multiplier) est indispensable
+        // près du zénith, où cos(alt) tend vers 0 ; l'azimut lui-même est borné par le modulo.
+        val cosAlt = cos(Math.toRadians(manualAltDeg)).coerceAtLeast(0.1)
+        manualAzDeg -= panXPx / viewportWidthPx.coerceAtLeast(1) * fovX / cosAlt
         manualAltDeg += panYPx / viewportHeightPx.coerceAtLeast(1) * fovY
         manualAzDeg = ((manualAzDeg % 360.0) + 360.0) % 360.0
         manualAltDeg = manualAltDeg.coerceIn(-89.0, 89.0)
@@ -413,7 +425,7 @@ class SkyEngine(
     private fun currentFovYDeg(): Double {
         val long = when {
             settings.manualMode -> manualFovDeg
-            settings.cameraBackground && !settings.nightMode && cameraFovLongSideDeg != null -> cameraFovLongSideDeg!! * settings.cameraFovScale
+            settings.cameraVisible && cameraFovLongSideDeg != null -> cameraFovLongSideDeg!! * settings.cameraFovScale
             else -> baseFovDeg
         }.coerceIn(SkyCamera.MIN_FOV_Y_DEG, SkyCamera.MAX_FOV_Y_DEG)
         return if (aspect <= 1.0) long else Math.toDegrees(2.0 * atan(tan(Math.toRadians(long) / 2.0) / aspect))
@@ -521,13 +533,13 @@ class SkyEngine(
         }
     }
 
-    fun targetName(t: SkyTarget): String = when (t) {
+    @Synchronized fun targetName(t: SkyTarget): String = when (t) {
         is SkyTarget.Star -> catalog.star(t.index).displayName
         is SkyTarget.Body -> if (labels.french) t.body.nameFr else t.body.nameEn
         is SkyTarget.Constellation -> catalog.constellations[t.index].let { if (labels.french) it.nameFr else it.nameEn }
     }
 
-    private fun targetSubtitle(t: SkyTarget): String? = when (t) {
+    @Synchronized private fun targetSubtitle(t: SkyTarget): String? = when (t) {
         is SkyTarget.Star -> {
             val s = catalog.star(t.index)
             listOfNotNull(s.secondaryDesignation, s.constellation?.let { if (labels.french) it.nameFr else it.nameEn }).joinToString(" · ").ifEmpty { null }
@@ -594,6 +606,9 @@ class SkyEngine(
 
     /** Étoiles brillantes candidates pour le calage (nommées, magnitude < 2,5), avec leur hauteur actuelle. */
     @Synchronized fun brightNamedStarsAboveHorizon(): List<Pair<SkyTarget.Star, String>> {
+        // `starEnu` n'est rempli qu'au premier tick : si la boîte est ouverte avant que la vue ciel
+        // ait tourné une fois, on force un calcul pour ne pas présenter une liste vide.
+        if (nowMillis == 0L) tick(System.currentTimeMillis())
         val out = ArrayList<Pair<SkyTarget.Star, String>>()
         val n = catalog.countUpToMagnitude(2.5)
         for (i in 0 until n) {
